@@ -57,7 +57,8 @@ cbor validate hello.cbor
 Every command reads from a file given as a positional argument, or from
 stdin when the argument is omitted or `-`. Output goes to stdout unless
 `-o <file>` is given. All commands exit with status `0` on success and `1`
-on failure.
+on failure. With `--no-strict`, an error that ends parsing early, such as an
+unclosed comment, is still a failure, and no output is written.
 
 Every command also accepts `--extensions <list>` to select which
 application extensions are enabled — see
