@@ -1,3 +1,6 @@
+import type { ToCDNOptions } from '@cbortech/cbor';
+import { CBOR } from '@cbortech/cbor';
+import { tokenizeLenient } from '@cbortech/cbor/cdn';
 import { defineCommand } from 'citty';
 import { createCbor } from '../cbor.js';
 import { readTextInput, writeTextOutput } from '../io.js';
@@ -13,6 +16,39 @@ import {
 import { collectWarnings, fail } from '../report.js';
 
 const BLANK_LINE_RE = /\r?\n[ \t]*\r?\n/;
+
+/**
+ * Format CDN text without any items. Its comments belong to no item, so each of
+ * them is written before a placeholder instead, which is then removed.
+ */
+function formatComments(
+  text: string,
+  options: ToCDNOptions,
+  preserveBlankLines: boolean
+): string {
+  const placeholder = 'null';
+  let formatted = '';
+  let prevEnd: number | null = null;
+  // Blank space in a sequence, but not for the tokenizer
+  const scanned = text.replaceAll('\x1e', ' ');
+  for (const { start, end } of tokenizeLenient(scanned).comments) {
+    const comment = CBOR.fromCDN(`${text.slice(start, end)}\n${placeholder}`, {
+      preserveComments: true,
+    })
+      .toCDN(options)
+      .slice(0, -placeholder.length)
+      .trimEnd();
+    if (comment === '') continue; // Not to be written with these options
+    if (prevEnd !== null)
+      formatted +=
+        preserveBlankLines && BLANK_LINE_RE.test(scanned.slice(prevEnd, start))
+          ? '\n\n'
+          : '\n';
+    formatted += comment;
+    prevEnd = end;
+  }
+  return formatted;
+}
 
 export default defineCommand({
   meta: {
@@ -86,6 +122,8 @@ export default defineCommand({
         formatted += item.toCDN(toCDNOpts);
         prevEnd = item.end!;
       }
+      if (items.length === 0)
+        formatted = formatComments(text, toCDNOpts, preserveBlankLines);
       await writeTextOutput(args.output, formatted);
     } catch (err) {
       fail(err);

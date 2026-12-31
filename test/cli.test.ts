@@ -321,6 +321,87 @@ describe('cbor format', () => {
     expect(text(r)).not.toContain(', }');
   });
 
+  describe('input with nothing but comments', () => {
+    const src = '# a\n  // b  \n\n\n/ c / /* d\n   e */\n\n# f';
+
+    test('is kept', async () => {
+      const r = await run(['format'], src);
+      expect(r.code).toBe(0);
+      expect(r.stderr).toBe('');
+      expect(text(r)).toBe('# a\n// b\n\n/ c /\n/* d\n   e */\n\n# f\n');
+      // Formatting it again changes nothing
+      expect(text(await run(['format'], text(r)))).toBe(text(r));
+    });
+
+    test('with other line endings', async () => {
+      const r = await run(['format'], '# a\r\n\r\n# b\r\n');
+      expect(text(r)).toBe('# a\n\n# b\n');
+    });
+
+    test('--no-preserve-blank-lines', async () => {
+      const r = await run(['format', '--no-preserve-blank-lines'], src);
+      expect(text(r)).toBe('# a\n// b\n/ c /\n/* d\n   e */\n# f\n');
+    });
+
+    test.each([[['--no-preserve-comments']], [['--indent', '0']]])(
+      'is left out with %j, like any other comment',
+      async (args) => {
+        const r = await run(['format', ...args], src);
+        expect(r.code).toBe(0);
+        expect(text(r)).toBe('\n');
+      }
+    );
+
+    test('with record separators, which are blank space', async () => {
+      for (const [input, output] of [
+        ['\x1e# a\n# b', '# a\n# b\n'],
+        ['# a\n\x1e# b\n/* c */', '# a\n# b\n/* c */\n'],
+        ['# a\n\x1e\n# b\x1e', '# a\n\n# b\x1e\n'], // One is in a comment
+      ])
+        expect(text(await run(['format'], input))).toBe(output);
+    });
+
+    test('is written back to the file', async () => {
+      const file = join(dir, 'comments.diag');
+      await writeFile(file, '  # only this\n');
+      const r = await run(['format', file, '-o', file]);
+      expect(r.code).toBe(0);
+      expect(await readFile(file, 'utf-8')).toBe('# only this\n');
+    });
+
+    test('an unclosed comment is an error, and the file is kept', async () => {
+      const file = join(dir, 'unclosed.diag');
+      await writeFile(file, '# a\n/* b');
+      const r = await run(['format', file, '-o', file]);
+      expect(r.code).toBe(1);
+      expect(await readFile(file, 'utf-8')).toBe('# a\n/* b');
+    });
+  });
+
+  test.each(['# a\n/* b', '1\n/* b', '1 "b', '1 ] 2', '1 {1: 2, 1: 3} ['])(
+    '--no-strict: nothing is written if %j ends early',
+    async (src) => {
+      const file = join(dir, 'broken.diag');
+      await writeFile(file, src);
+      for (const command of ['format', 'compile']) {
+        const r = await run([command, '--no-strict', file, '-o', file]);
+        expect(r.code).toBe(1);
+        expect(r.stderr).toMatch(/^cbor: (?!warning)/m);
+        expect(await readFile(file, 'utf-8')).toBe(src);
+        expect((await run([command, '--no-strict'], src)).stdout).toHaveLength(
+          0
+        );
+      }
+    }
+  );
+
+  test('--no-strict goes on after other violations', async () => {
+    const r = await run(['format', '--no-strict'], '[1"a"]\n4');
+    expect(r.code).toBe(0);
+    expect(r.stderr).toMatch(/^cbor: warning: /);
+    expect(text(r)).toBe('[1, "a"]\n4\n');
+  });
+
   test('--no-preserve-comments strips comments', async () => {
     const r = await run(
       ['format', '--no-preserve-comments'],

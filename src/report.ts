@@ -55,7 +55,9 @@ export function describeCddlError(
  * Warning handling for a single decode/parse operation.
  *
  * In non-strict mode processing continues, so `opts.onWarning` surfaces each
- * violation on stderr immediately (and `flush()` is a no-op). In strict mode
+ * violation on stderr immediately. Only a `fatal` one ends a sequence, as if
+ * there was nothing after it: `flush()` throws that as an error, so call it
+ * before any output is written, which could replace the input. In strict mode
  * a violation warns and then throws with the same message, so printing right
  * away would duplicate the error — instead the warnings are buffered in this
  * collector, and `flush()` (call it after the operation succeeds) prints only
@@ -74,7 +76,19 @@ export function collectWarnings(strict: boolean): {
   flush: () => void;
 } {
   if (!strict) {
-    return { opts: { strict, onWarning: printWarning }, flush: () => {} };
+    let fatal: DecodeWarning | ParseWarning | undefined;
+    return {
+      opts: {
+        strict,
+        onWarning: (warning) => {
+          if ('fatal' in warning && warning.fatal) fatal ??= warning;
+          else printWarning(warning);
+        },
+      },
+      flush: () => {
+        if (fatal) throw new Error(describeWarning(fatal));
+      },
+    };
   }
   const pending: string[] = [];
   return {
